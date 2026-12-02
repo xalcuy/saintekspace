@@ -82,10 +82,12 @@ exports.handler = async (e) => {
       if (!(b.nama || '').trim() || !b.id_gedung || !b.id_kategori) {
         throw new AppError('Nama aset, gedung, dan kategori wajib diisi', 400);
       }
+      const kode = (b.kode || '').trim() || `AST-${Date.now().toString().slice(-6)}`;
       try {
         const [res] = await db().query(
-          `INSERT INTO aset(nama,id_gedung,id_kategori,kapasitas,stok,status,kondisi,gambar) VALUES(?,?,?,?,?,?,?,?)`,
+          `INSERT INTO aset(kode,nama,id_gedung,id_kategori,kapasitas,stok,status,kondisi,gambar) VALUES(?,?,?,?,?,?,?,?,?)`,
           [
+            kode,
             b.nama.trim(),
             +b.id_gedung,
             +b.id_kategori,
@@ -96,13 +98,13 @@ exports.handler = async (e) => {
             b.gambar || null
           ]
         );
-        return out({ ok: 1, id: res.insertId }, 201);
+        return out({ ok: 1, id: res.insertId, kode }, 201);
       } catch (err) {
-        // Fallback jika tabel aset di database belum memiliki kolom `gambar`
         if (err && err.code === 'ER_BAD_FIELD_ERROR') {
           const [res] = await db().query(
-            `INSERT INTO aset(nama,id_gedung,id_kategori,kapasitas,stok,status,kondisi) VALUES(?,?,?,?,?,?,?)`,
+            `INSERT INTO aset(kode,nama,id_gedung,id_kategori,kapasitas,stok,status,kondisi) VALUES(?,?,?,?,?,?,?,?)`,
             [
+              kode,
               b.nama.trim(),
               +b.id_gedung,
               +b.id_kategori,
@@ -112,7 +114,7 @@ exports.handler = async (e) => {
               b.kondisi || 'Baik'
             ]
           );
-          return out({ ok: 1, id: res.insertId }, 201);
+          return out({ ok: 1, id: res.insertId, kode }, 201);
         }
         throw err;
       }
