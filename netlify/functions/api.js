@@ -24,6 +24,13 @@ const verify = t => {
   return o.exp > Date.now() ? o : undefined;
 };
 
+class AppError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
 // Cek bentrok otomatis: jadwal kuliah + pengajuan lain (ruangan), stok periode (barang)
 async function bentrok(b, excl = 0, checkPastDate = true) {
   const [a] = await q('SELECT a.*,k.jenis FROM aset a JOIN kategori k ON k.id=a.id_kategori WHERE a.id=?', [b.aset]);
@@ -56,13 +63,13 @@ exports.handler = async (e) => {
   try {
     if (m === 'POST' && p === 'login') {
       const [r] = await q('SELECT id,nama,role,username,prodi FROM users WHERE username=? AND password=?', [b.username, sha(b.password || '')]);
-      if (!r) throw Error('Username atau password salah');
+      if (!r) throw new AppError('Username atau password salah', 400);
       return out({ token: sign({ id: r.id, role: r.role, exp: Date.now() + 864e5 }), user: r });
     }
 
     const u = verify((e.headers.authorization || '').slice(7));
     if (!u) return out({ error: 'Silakan login kembali' }, 401);
-    const only = (...r) => { if (!r.includes(u.role)) throw Error('Anda tidak punya hak akses'); };
+    const only = (...r) => { if (!r.includes(u.role)) throw new AppError('Anda tidak punya hak akses', 403); };
 
     if (m === 'GET' && p === 'aset') {
       return out(await q(
@@ -77,9 +84,18 @@ exports.handler = async (e) => {
     }
 
     if (m === 'GET' && p === 'jadwal') {
+      const asetId = qs.aset || qs.id_aset;
+      const tgl = qs.tgl || new Date().toISOString().slice(0, 10);
+      if (!asetId) return out({ kuliah: [], pengajuan: [] });
       return out({
-        kuliah: await q('SELECT TIME_FORMAT(mulai,"%H:%i") mulai,TIME_FORMAT(selesai,"%H:%i") selesai,matkul FROM jadwal_kuliah WHERE id_aset=? AND hari=WEEKDAY(?)+1', [qs.aset, qs.tgl]),
-        pengajuan: await q("SELECT TIME_FORMAT(jam_mulai,'%H:%i') mulai,TIME_FORMAT(jam_selesai,'%H:%i') selesai,status FROM transaksi WHERE id_aset=? AND tgl=? AND status IN('Menunggu','Disetujui')", [qs.aset, qs.tgl])
+        kuliah: await q(
+          'SELECT TIME_FORMAT(mulai,"%H:%i") mulai,TIME_FORMAT(selesai,"%H:%i") selesai,matkul FROM jadwal_kuliah WHERE id_aset=? AND hari=WEEKDAY(?)+1',
+          [asetId, tgl]
+        ),
+        pengajuan: await q(
+          "SELECT TIME_FORMAT(jam_mulai,'%H:%i') mulai,TIME_FORMAT(jam_selesai,'%H:%i') selesai,status FROM transaksi WHERE id_aset=? AND tgl=? AND status IN('Menunggu','Disetujui')",
+          [asetId, tgl]
+        )
       });
     }
 
@@ -94,9 +110,9 @@ exports.handler = async (e) => {
 
     if (m === 'POST' && p === 'transaksi') {
       only('peminjam', 'admin');
-      if (!b.aset || !b.tgl || !b.jam_mulai || !(b.keperluan || '').trim()) throw Error('Lengkapi semua isian wajib');
+      if (!b.aset || !b.tgl || !b.jam_mulai || !(b.keperluan || '').trim()) throw new AppError('Lengkapi semua isian wajib', 400);
       const err = await bentrok(b, 0, true);
-      if (err) throw Error(err);
+      if (err) throw new AppError(err, 400);
       await q(
         'INSERT INTO transaksi(id_user,id_aset,tgl,tgl_kembali,jam_mulai,jam_selesai,jumlah,keperluan)VALUES(?,?,?,?,?,?,?,?)',
         [u.id, b.aset, b.tgl, b.tgl_kembali || null, b.jam_mulai, b.jam_selesai || null, b.jumlah || 1, b.keperluan.trim()]
@@ -106,10 +122,10 @@ exports.handler = async (e) => {
 
     if (m === 'PUT' && p === 'transaksi') {
       only('admin');
-      if (!['Disetujui', 'Ditolak'].includes(b.status)) throw Error('Status tidak valid');
-      if (b.status === 'Ditolak' && !(b.catatan || '').trim()) throw Error('Penolakan wajib disertai catatan');
+      if (!['Disetujui', 'Ditolak'].includes(b.status)) throw new AppError('Status tidak valid', 400);
+      if (b.status === 'Ditolak' && !(b.catatan || '').trim()) throw new AppError('Penolakan wajib disertai catatan', 400);
       const [t] = await q('SELECT * FROM transaksi WHERE id=?', [id]);
-      if (!t || t.status !== 'Menunggu') throw Error('Pengajuan sudah diproses');
+      if (!t || t.status !== 'Menunggu') throw new AppError('Pengajuan sudah diproses', 400);
       if (b.status === 'Disetujui') {
         const err = await bentrok({
           aset: t.id_aset,
@@ -119,7 +135,7 @@ exports.handler = async (e) => {
           jam_selesai: t.jam_selesai?.slice(0, 5),
           jumlah: t.jumlah
         }, t.id, false);
-        if (err) throw Error(err);
+        if (err) throw new AppError(err, 400);
       }
       await q('UPDATE transaksi SET status=?,catatan=? WHERE id=?', [b.status, b.catatan || null, id]);
       return out({ ok: 1 });
@@ -127,9 +143,9 @@ exports.handler = async (e) => {
 
     if (m === 'POST' && p === 'pengembalian') {
       only('admin');
-      if (!(b.kondisi || '').trim()) throw Error('Kondisi pengembalian wajib diisi');
+      if (!(b.kondisi || '').trim()) throw new AppError('Kondisi pengembalian wajib diisi', 400);
       const [t] = await q("SELECT t.id FROM transaksi t JOIN aset a ON a.id=t.id_aset JOIN kategori k ON k.id=a.id_kategori WHERE t.id=? AND t.status='Disetujui' AND k.jenis='barang'", [id]);
-      if (!t) throw Error('Hanya peminjaman barang berstatus Disetujui yang dapat dikembalikan');
+      if (!t) throw new AppError('Hanya peminjaman barang berstatus Disetujui yang dapat dikembalikan', 400);
       await q('INSERT INTO pengembalian(id_transaksi,kondisi,catatan)VALUES(?,?,?)', [id, b.kondisi.trim(), b.catatan || null]);
       await q("UPDATE transaksi SET status='Selesai' WHERE id=?", [id]);
       return out({ ok: 1 }, 201);
@@ -158,6 +174,8 @@ exports.handler = async (e) => {
 
     return out({ error: 'Rute tidak ditemukan' }, 404);
   } catch (err) {
-    return out({ error: err.message }, 400);
+    if (err instanceof AppError) return out({ error: err.message }, err.status);
+    console.error('API Error:', err);
+    return out({ error: err.message || 'Kesalahan server' }, 500);
   }
 };
