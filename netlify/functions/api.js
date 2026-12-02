@@ -33,19 +33,19 @@ class AppError extends Error {
 
 // Cek bentrok otomatis: jadwal kuliah + pengajuan lain (ruangan), stok periode (barang)
 async function bentrok(b, excl = 0, checkPastDate = true) {
-  const [a] = await q('SELECT a.*,k.jenis FROM aset a JOIN kategori k ON k.id=a.id_kategori WHERE a.id=?', [b.aset]);
+  const [a] = await q(`SELECT a.*,k.jenis FROM aset a JOIN kategori k ON k.id=a.id_kategori WHERE a.id=?`, [b.aset]);
   if (!a || a.status !== 'Tersedia') return 'Aset tidak tersedia';
   if (checkPastDate && b.tgl < new Date().toISOString().slice(0, 10)) return 'Tanggal sudah lewat';
   if (a.jenis === 'ruangan') {
     if (!b.jam_selesai || b.jam_mulai >= b.jam_selesai) return 'Jam selesai harus setelah jam mulai';
     if (+b.jumlah > a.kapasitas) return `Jumlah peserta melebihi kapasitas (${a.kapasitas})`;
-    const k = await q('SELECT matkul FROM jadwal_kuliah WHERE id_aset=? AND hari=WEEKDAY(?)+1 AND mulai<? AND ?<selesai', [a.id, b.tgl, b.jam_selesai, b.jam_mulai]);
+    const k = await q(`SELECT matkul FROM jadwal_kuliah WHERE id_aset=? AND hari=WEEKDAY(?)+1 AND mulai<? AND ?<selesai`, [a.id, b.tgl, b.jam_selesai, b.jam_mulai]);
     if (k.length) return 'Bentrok dengan jadwal kuliah: ' + k[0].matkul;
-    const t = await q("SELECT id FROM transaksi WHERE id_aset=? AND tgl=? AND status IN('Menunggu','Disetujui') AND id<>? AND jam_mulai<? AND ?<jam_selesai", [a.id, b.tgl, excl, b.jam_selesai, b.jam_mulai]);
+    const t = await q(`SELECT id FROM transaksi WHERE id_aset=? AND tgl=? AND status IN('Menunggu','Disetujui') AND id<>? AND jam_mulai<? AND ?<jam_selesai`, [a.id, b.tgl, excl, b.jam_selesai, b.jam_mulai]);
     if (t.length) return 'Bentrok dengan pengajuan lain pada waktu yang sama';
   } else {
     if (!b.tgl_kembali || b.tgl_kembali < b.tgl) return 'Tanggal kembali tidak valid';
-    const [u] = await q("SELECT COALESCE(SUM(jumlah),0) n FROM transaksi WHERE id_aset=? AND status IN('Menunggu','Disetujui') AND id<>? AND tgl<=? AND tgl_kembali>=?", [a.id, excl, b.tgl_kembali, b.tgl]);
+    const [u] = await q(`SELECT COALESCE(SUM(jumlah),0) n FROM transaksi WHERE id_aset=? AND status IN('Menunggu','Disetujui') AND id<>? AND tgl<=? AND tgl_kembali>=?`, [a.id, excl, b.tgl_kembali, b.tgl]);
     if (+u.n + +b.jumlah > a.stok || b.jumlah < 1) return `Stok tidak cukup (sisa ${a.stok - u.n} unit pada periode itu)`;
   }
 }
@@ -62,7 +62,7 @@ exports.handler = async (e) => {
 
   try {
     if (m === 'POST' && p === 'login') {
-      const [r] = await q('SELECT id,nama,role,username,prodi FROM users WHERE username=? AND password=?', [b.username, sha(b.password || '')]);
+      const [r] = await q(`SELECT id,nama,role,username,prodi FROM users WHERE username=? AND password=?`, [b.username, sha(b.password || '')]);
       if (!r) throw new AppError('Username atau password salah', 400);
       return out({ token: sign({ id: r.id, role: r.role, exp: Date.now() + 864e5 }), user: r });
     }
@@ -79,7 +79,7 @@ exports.handler = async (e) => {
 
     if (m === 'PUT' && p === 'aset') {
       only('admin');
-      await q('UPDATE aset SET stok=?,status=?,kondisi=? WHERE id=?', [b.stok, b.status, b.kondisi, id]);
+      await q(`UPDATE aset SET stok=?,status=?,kondisi=? WHERE id=?`, [b.stok, b.status, b.kondisi, id]);
       return out({ ok: 1 });
     }
 
@@ -89,18 +89,18 @@ exports.handler = async (e) => {
       if (!asetId) return out({ kuliah: [], pengajuan: [] });
       return out({
         kuliah: await q(
-          'SELECT TIME_FORMAT(mulai,"%H:%i") mulai,TIME_FORMAT(selesai,"%H:%i") selesai,matkul FROM jadwal_kuliah WHERE id_aset=? AND hari=WEEKDAY(?)+1',
+          `SELECT TIME_FORMAT(mulai,'%H:%i') mulai,TIME_FORMAT(selesai,'%H:%i') selesai,matkul FROM jadwal_kuliah WHERE id_aset=? AND hari=WEEKDAY(?)+1`,
           [asetId, tgl]
         ),
         pengajuan: await q(
-          "SELECT TIME_FORMAT(jam_mulai,'%H:%i') mulai,TIME_FORMAT(jam_selesai,'%H:%i') selesai,status FROM transaksi WHERE id_aset=? AND tgl=? AND status IN('Menunggu','Disetujui')",
+          `SELECT TIME_FORMAT(jam_mulai,'%H:%i') mulai,TIME_FORMAT(jam_selesai,'%H:%i') selesai,status FROM transaksi WHERE id_aset=? AND tgl=? AND status IN('Menunggu','Disetujui')`,
           [asetId, tgl]
         )
       });
     }
 
     if (m === 'GET' && p === 'transaksi') {
-      await q("UPDATE transaksi t JOIN aset a ON a.id=t.id_aset JOIN kategori k ON k.id=a.id_kategori SET t.status='Selesai' WHERE k.jenis='ruangan' AND t.status='Disetujui' AND TIMESTAMP(t.tgl,t.jam_selesai)<NOW()");
+      await q(`UPDATE transaksi t JOIN aset a ON a.id=t.id_aset JOIN kategori k ON k.id=a.id_kategori SET t.status='Selesai' WHERE k.jenis='ruangan' AND t.status='Disetujui' AND TIMESTAMP(t.tgl,t.jam_selesai)<NOW()`);
       return out(await q(
         `SELECT t.*,TIME_FORMAT(t.jam_mulai,'%H:%i') jm,TIME_FORMAT(t.jam_selesai,'%H:%i') js,a.nama aset,k.jenis,us.nama pemohon,pg.kondisi kondisi_kembali
          FROM transaksi t JOIN aset a ON a.id=t.id_aset JOIN kategori k ON k.id=a.id_kategori JOIN users us ON us.id=t.id_user LEFT JOIN pengembalian pg ON pg.id_transaksi=t.id
@@ -114,7 +114,7 @@ exports.handler = async (e) => {
       const err = await bentrok(b, 0, true);
       if (err) throw new AppError(err, 400);
       await q(
-        'INSERT INTO transaksi(id_user,id_aset,tgl,tgl_kembali,jam_mulai,jam_selesai,jumlah,keperluan)VALUES(?,?,?,?,?,?,?,?)',
+        `INSERT INTO transaksi(id_user,id_aset,tgl,tgl_kembali,jam_mulai,jam_selesai,jumlah,keperluan)VALUES(?,?,?,?,?,?,?,?)`,
         [u.id, b.aset, b.tgl, b.tgl_kembali || null, b.jam_mulai, b.jam_selesai || null, b.jumlah || 1, b.keperluan.trim()]
       );
       return out({ ok: 1 }, 201);
@@ -124,7 +124,7 @@ exports.handler = async (e) => {
       only('admin');
       if (!['Disetujui', 'Ditolak'].includes(b.status)) throw new AppError('Status tidak valid', 400);
       if (b.status === 'Ditolak' && !(b.catatan || '').trim()) throw new AppError('Penolakan wajib disertai catatan', 400);
-      const [t] = await q('SELECT * FROM transaksi WHERE id=?', [id]);
+      const [t] = await q(`SELECT * FROM transaksi WHERE id=?`, [id]);
       if (!t || t.status !== 'Menunggu') throw new AppError('Pengajuan sudah diproses', 400);
       if (b.status === 'Disetujui') {
         const err = await bentrok({
@@ -137,17 +137,17 @@ exports.handler = async (e) => {
         }, t.id, false);
         if (err) throw new AppError(err, 400);
       }
-      await q('UPDATE transaksi SET status=?,catatan=? WHERE id=?', [b.status, b.catatan || null, id]);
+      await q(`UPDATE transaksi SET status=?,catatan=? WHERE id=?`, [b.status, b.catatan || null, id]);
       return out({ ok: 1 });
     }
 
     if (m === 'POST' && p === 'pengembalian') {
       only('admin');
       if (!(b.kondisi || '').trim()) throw new AppError('Kondisi pengembalian wajib diisi', 400);
-      const [t] = await q("SELECT t.id FROM transaksi t JOIN aset a ON a.id=t.id_aset JOIN kategori k ON k.id=a.id_kategori WHERE t.id=? AND t.status='Disetujui' AND k.jenis='barang'", [id]);
+      const [t] = await q(`SELECT t.id FROM transaksi t JOIN aset a ON a.id=t.id_aset JOIN kategori k ON k.id=a.id_kategori WHERE t.id=? AND t.status='Disetujui' AND k.jenis='barang'`, [id]);
       if (!t) throw new AppError('Hanya peminjaman barang berstatus Disetujui yang dapat dikembalikan', 400);
-      await q('INSERT INTO pengembalian(id_transaksi,kondisi,catatan)VALUES(?,?,?)', [id, b.kondisi.trim(), b.catatan || null]);
-      await q("UPDATE transaksi SET status='Selesai' WHERE id=?", [id]);
+      await q(`INSERT INTO pengembalian(id_transaksi,kondisi,catatan)VALUES(?,?,?)`, [id, b.kondisi.trim(), b.catatan || null]);
+      await q(`UPDATE transaksi SET status='Selesai' WHERE id=?`, [id]);
       return out({ ok: 1 }, 201);
     }
 
@@ -164,11 +164,11 @@ exports.handler = async (e) => {
     if (m === 'GET' && p === 'laporan') {
       only('admin', 'pimpinan');
       return out({
-        gedung: await q('SELECT g.nama n,COUNT(*) v FROM transaksi t JOIN aset a ON a.id=t.id_aset JOIN gedung g ON g.id=a.id_gedung WHERE t.status IN("Disetujui","Selesai") GROUP BY g.nama ORDER BY v DESC'),
-        aset: await q('SELECT a.nama n,COUNT(*) v FROM transaksi t JOIN aset a ON a.id=t.id_aset WHERE t.status IN("Disetujui","Selesai") GROUP BY a.nama ORDER BY v DESC LIMIT 6'),
-        status: await q('SELECT status n,COUNT(*) v FROM transaksi GROUP BY status'),
-        bulan: await q('SELECT DATE_FORMAT(tgl,"%Y-%m") n,COUNT(*) v FROM transaksi GROUP BY n ORDER BY n DESC LIMIT 6'),
-        kondisi: await q('SELECT kondisi n,COUNT(*) v FROM pengembalian GROUP BY kondisi')
+        gedung: await q(`SELECT g.nama n,COUNT(*) v FROM transaksi t JOIN aset a ON a.id=t.id_aset JOIN gedung g ON g.id=a.id_gedung WHERE t.status IN('Disetujui','Selesai') GROUP BY g.nama ORDER BY v DESC`),
+        aset: await q(`SELECT a.nama n,COUNT(*) v FROM transaksi t JOIN aset a ON a.id=t.id_aset WHERE t.status IN('Disetujui','Selesai') GROUP BY a.nama ORDER BY v DESC LIMIT 6`),
+        status: await q(`SELECT status n,COUNT(*) v FROM transaksi GROUP BY status`),
+        bulan: await q(`SELECT DATE_FORMAT(tgl,'%Y-%m') n,COUNT(*) v FROM transaksi GROUP BY n ORDER BY n DESC LIMIT 6`),
+        kondisi: await q(`SELECT kondisi n,COUNT(*) v FROM pengembalian GROUP BY kondisi`)
       });
     }
 
