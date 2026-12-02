@@ -1,117 +1,517 @@
-const $ = s => document.querySelector(s), rp = n => n;
-let U = JSON.parse(localStorage.u || 'null'), T = localStorage.t || '', ASET = [], cm = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-const NAV = { peminjam: [['dashboard', 'Dashboard'], ['ruangan', 'Booking Ruangan'], ['barang', 'Peminjaman Barang'], ['kalender', 'Kalender'], ['riwayat', 'Riwayat']],
-  admin: [['dashboard', 'Dashboard'], ['validasi', 'Validasi & Pengembalian'], ['aset', 'Kelola Aset'], ['kalender', 'Kalender'], ['laporan', 'Laporan']],
-  pimpinan: [['dashboard', 'Dashboard'], ['kalender', 'Kalender'], ['laporan', 'Laporan']] };
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fd = d => d ? new Date(d + 'T00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-async function api(u, o = {}) {
-  const r = await fetch('/api/' + u, { method: o.m || 'GET', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + T }, body: o.b && JSON.stringify(o.b) });
-  const d = await r.json(); if (r.status === 401 && T) logout(); if (!r.ok) throw Error(d.error || 'Terjadi kesalahan'); return d;
-}
-const toast = (t, err) => { const e = $('#toast'); e.textContent = t; e.className = 'on' + (err ? ' err' : ''); clearTimeout(toast.t); toast.t = setTimeout(() => e.className = '', 3200); };
-const act = f => async (...a) => { try { await f(...a); } catch (e) { toast(e.message, 1); } };
-const logout = () => { U = null; T = ''; localStorage.clear(); location.hash = '#/'; route(); };
-function ask(title, fields, ok) {
-  $('#dlg').innerHTML = `<form method="dialog"><h3>${title}</h3>${fields}<div class="row"><button class="ghost" value="x">Batal</button><button id="okb" value="y">Simpan</button></div></form>`;
-  $('#dlg').showModal(); $('#okb').onclick = act(async ev => { ev.preventDefault(); await ok(); $('#dlg').close(); });
-}
+(() => {
+  const root = document.getElementById('root') || document.body;
+  const state = {
+    token: localStorage.getItem('ss_token') || '',
+    user: JSON.parse(localStorage.getItem('ss_user') || 'null'),
+    aset: [],
+    transaksi: [],
+    jadwal: { kuliah: [], pengajuan: [] },
+    kalender: [],
+    laporan: null,
+    error: '',
+    info: ''
+  };
 
-/* ---------- router ---------- */
-async function route() {
-  const h = location.hash.slice(2);
-  if (!U) return h === 'masuk' ? login() : landing();
-  if (!ASET.length) try { ASET = await api('aset'); } catch (e) { return; }
-  const pg = NAV[U.role].some(x => x[0] === h) ? h : 'dashboard';
-  $('#root').innerHTML = `<div class="app"><aside class="sb"><div class="logo">Saintek<b>Space</b></div><small>MENU</small>${NAV[U.role].map(([k, l]) => `<a href="#/${k}" class="${k === pg ? 'on' : ''}">${l}</a>`).join('')}
-  <div class="me"><b>${esc(U.nama)}</b><span class="mut">${U.role === 'admin' ? 'Admin Sarana Fakultas' : U.role === 'pimpinan' ? 'Pimpinan' : 'Peminjam'}</span><br><button class="ghost sm" style="margin-top:.5rem" onclick="logout()">Keluar</button></div></aside><main id="pg"></main></div>`;
-  act(PAGES[pg])();
-}
-window.onhashchange = route;
+  // Fallback SVG sederhana (kelas & kamera) jika gambar belum diisi atau gagal dimuat
+  const fallbackImg = (jenis = 'ruangan', nama = '') => {
+    const isKamera = /kamera|camera/i.test(nama) || jenis === 'barang';
+    const label = isKamera ? 'Kamera / Barang' : 'Ruang Kelas';
+    const svg = isKamera
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220" viewBox="0 0 400 220"><rect width="400" height="220" fill="#eef4ff"/><rect x="115" y="65" width="170" height="105" rx="14" fill="#1d4ed8"/><rect x="155" y="45" width="70" height="24" rx="6" fill="#2563eb"/><circle cx="200" cy="118" r="34" fill="#dbeafe"/><circle cx="200" cy="118" r="18" fill="#1e3a8a"/><text x="200" y="198" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="700" fill="#1e3a8a">${label}</text></svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220" viewBox="0 0 400 220"><rect width="400" height="220" fill="#f0fdf4"/><rect x="70" y="42" width="260" height="108" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="4"/><rect x="95" y="62" width="120" height="14" rx="4" fill="#15803d"/><rect x="95" y="88" width="180" height="10" rx="4" fill="#86efac"/><rect x="95" y="108" width="140" height="10" rx="4" fill="#86efac"/><text x="200" y="188" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="700" fill="#166534">${label}</text></svg>`;
+    return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+  };
 
-/* ---------- landing & login ---------- */
-function landing() {
-  $('#root').innerHTML = `<div class="land"><div class="lnav"><span>Saintek<b>Space</b></span><button onclick="location.hash='#/masuk'">Masuk</button></div>
-  <section class="lhero"><div><h1>Saintek<b>Space</b></h1><p>Satu platform untuk booking ruangan dan peminjaman barang di Fakultas Sains dan Teknologi UIN Walisongo Semarang. Tanpa bentrok jadwal, tanpa kertas.</p>
-  <div class="cta"><button onclick="location.hash='#/masuk'">Mulai Sekarang</button><button class="ghost" onclick="document.querySelector('.feats').scrollIntoView({behavior:'smooth'})">Pelajari Lebih Lanjut</button></div></div>
-  <div class="stack"><div class="chip"><small>Ruang Kelas 2.6</small><span class="dot"></span>Slot 10:00–12:00 kosong</div><div class="chip"><small>Pengajuan #128</small><span class="dot w"></span>Menunggu validasi admin</div><div class="chip"><small>Senin 08:00</small><span class="dot b"></span>Bentrok jadwal kuliah terdeteksi</div></div></section>
-  <section class="feats"><div><b>Cek bentrok otomatis</b><span>Dibandingkan dengan jadwal kuliah dan pengajuan lain.</span></div><div><b>Persetujuan transparan</b><span>Status Menunggu, Disetujui, Ditolak, Selesai.</span></div><div><b>Pengembalian tercatat</b><span>Kondisi barang baik atau rusak tersimpan.</span></div><div><b>Laporan untuk pimpinan</b><span>Rekap per gedung, aset, dan periode.</span></div></section></div>`;
-}
-function login() {
-  $('#root').innerHTML = `<div class="lg"><div class="lgc"><form id="lf"><div class="logo" style="padding:0">Saintek<b>Space</b></div><h2>Selamat Datang!</h2><span class="mut">Silakan masuk ke akun Anda untuk melanjutkan</span>
-  <div><label for="un">Username</label><input id="un" autocomplete="username" required></div><div><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div>
-  <button>Masuk</button><a href="#/" class="mut">← Kembali ke beranda</a></form><div class="lgs"><b style="font-size:1.3rem">Fasilitas kampus lebih mudah diakses untuk semua.</b>
-  <small>Akun demo (password <code>saintek123</code>):<br>Peminjam <code>maha1</code> · Admin <code>petu1</code> · Pimpinan <code>dekan1</code></small></div></div></div>`;
-  $('#lf').onsubmit = act(async e => { e.preventDefault(); const r = await api('login', { m: 'POST', b: { username: $('#un').value.trim(), password: $('#pw').value } });
-    U = r.user; T = r.token; localStorage.u = JSON.stringify(U); localStorage.t = T; location.hash = '#/dashboard'; route(); });
-}
+  const esc = (s = '') =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
 
-/* ---------- helpers ---------- */
-const tag = s => `<span class="tag ${s}">${s}</span>`;
-const head = (t, s) => `<h2 class="t">${t}</h2><p class="s">${s}</p>`;
-const bars = a => { const mx = Math.max(...a.map(x => +x.v), 1); setTimeout(() => document.querySelectorAll('[data-w]').forEach(e => e.style.width = e.dataset.w + '%'), 50);
-  return a.map(x => `<div class="hb"><span>${esc(x.n)}</span><div><i data-w="${x.v / mx * 100}"></i></div><b>${x.v}</b></div>`).join('') || '<span class="mut">Belum ada data</span>'; };
-const waktu = t => t.jenis === 'ruangan' ? `${fd(t.tgl)}<br><span class="mut">${t.jm}–${t.js} · ${t.jumlah} orang</span>` : `${fd(t.tgl)} → ${fd(t.tgl_kembali)}<br><span class="mut">ambil ${t.jm} · ${t.jumlah} unit</span>`;
+  const api = async (path, opts = {}) => {
+    const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
+    const res = await fetch(`/api/${path.replace(/^\/+/, '')}`, { ...opts, headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401) {
+        state.token = '';
+        state.user = null;
+        localStorage.removeItem('ss_token');
+        localStorage.removeItem('ss_user');
+        location.hash = '#/masuk';
+      }
+      throw new Error(data.error || `Request gagal (${res.status})`);
+    }
+    return data;
+  };
 
-const PAGES = {
-  async dashboard() {
-    const t = await api('transaksi'), n = s => t.filter(x => x.status === s).length, a = U.role !== 'peminjam';
-    const sd = t.filter(x => x.status === 'Disetujui').slice(0, 4);
-    $('#pg').innerHTML = head('Halo, ' + esc(U.nama.split(' ')[0]) + ' 👋', 'Ringkasan aktivitas peminjaman fasilitas Fakultas Sains dan Teknologi.') +
-      `<div class="kpis"><div class="kpi"><b>${t.filter(x => x.jenis === 'ruangan').length}</b><span>Booking ruangan</span></div><div class="kpi"><b>${t.filter(x => x.jenis === 'barang').length}</b><span>Peminjaman barang</span></div>
-      <div class="kpi"><b>${n('Menunggu')}</b><span>${a ? 'Menunggu validasi' : 'Menunggu keputusan'}</span></div><div class="kpi"><b>${n('Disetujui')}</b><span>Disetujui (aktif)</span></div></div>
-      <div class="box"><h3 style="margin-bottom:.6rem">Agenda disetujui terdekat</h3>${sd.length ? sd.map(x => `<div class="row" style="padding:.5rem 0;border-top:1px solid var(--line)"><span><b>${esc(x.aset)}</b> <span class="mut">· ${esc(x.keperluan)}</span></span><span>${waktu(x)}</span></div>`).join('') : '<span class="mut">Belum ada agenda.</span>'}</div>`;
-  },
-  ruangan: () => formPage('ruangan'), barang: () => formPage('barang'),
-  async riwayat() { const t = await api('transaksi'); $('#pg').innerHTML = head('Riwayat pengajuan', 'Semua booking dan peminjaman yang pernah Anda ajukan.') + tabel(t); },
-  async validasi() { const t = await api('transaksi'); $('#pg').innerHTML = head('Validasi & pengembalian', 'Setujui atau tolak pengajuan, lalu catat pengembalian barang.') + tabel(t, true); },
-  async aset() { ASET = await api('aset');
-    $('#pg').innerHTML = head('Kelola aset', 'Ubah stok, status, dan kondisi ruangan atau barang.') + `<div class="wrap"><table class="tbl"><tr><th>Kode</th><th>Nama</th><th>Gedung</th><th>Stok</th><th>Kondisi</th><th>Status</th><th></th></tr>${ASET.map(a => `<tr><td>${a.kode}</td><td>${esc(a.nama)}</td><td>${esc(a.gedung)}</td>
-    <td><input id="s${a.id}" type="number" min="0" value="${a.stok}" style="width:70px"></td><td><select id="k${a.id}">${['Baik', 'Perlu Cek', 'Rusak'].map(s => `<option ${s === a.kondisi ? 'selected' : ''}>${s}</option>`).join('')}</select></td>
-    <td><select id="t${a.id}">${['Tersedia', 'Perawatan', 'Nonaktif'].map(s => `<option ${s === a.status ? 'selected' : ''}>${s}</option>`).join('')}</select></td><td><button class="sm" onclick="simpanAset(${a.id})">Simpan</button></td></tr>`).join('')}</table></div>`; },
-  async kalender() {
-    const ym = cm.getFullYear() + '-' + String(cm.getMonth() + 1).padStart(2, '0'), ev = await api('kalender?bulan=' + ym), first = (cm.getDay() + 6) % 7, days = new Date(cm.getFullYear(), cm.getMonth() + 1, 0).getDate();
-    let cells = '<i>Sen</i><i>Sel</i><i>Rab</i><i>Kam</i><i>Jum</i><i>Sab</i><i>Min</i>' + '<div></div>'.repeat(first);
-    for (let d = 1; d <= days; d++) { const k = ym + '-' + String(d).padStart(2, '0'), e = ev.filter(x => x.tgl === k);
-      cells += `<div class="cd" onclick="hari('${k}')" data-d="${k}"><b>${d}</b>${e.slice(0, 2).map(x => `<em>${esc(x.aset)}</em>`).join('')}${e.length > 2 ? `<span class="mut">+${e.length - 2}</span>` : ''}</div>`; }
-    window.EV = ev;
-    $('#pg').innerHTML = head('Kalender jadwal', 'Booking dan peminjaman yang sudah disetujui.') + `<div class="row" style="margin-bottom:.8rem"><button class="ghost sm" onclick="bulan(-1)">←</button><b>${cm.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</b><button class="ghost sm" onclick="bulan(1)">→</button></div><div class="cal">${cells}</div><div class="box" id="hr" style="margin-top:1rem"><span class="mut">Pilih tanggal untuk melihat detail.</span></div>`;
-  },
-  async laporan() { const d = await api('laporan');
-    $('#pg').innerHTML = head('Laporan penggunaan fasilitas', 'Rekap pengajuan yang disetujui dan selesai.') + `<div class="two"><div class="box"><h3>Per gedung</h3>${bars(d.gedung)}</div><div class="box"><h3>Aset terpopuler</h3>${bars(d.aset)}</div>
-    <div class="box"><h3>Pengajuan per status</h3>${bars(d.status)}</div><div class="box"><h3>Pengajuan per bulan</h3>${bars(d.bulan)}<h3 style="margin-top:1rem">Kondisi pengembalian</h3>${bars(d.kondisi)}</div></div>`; }
-};
-const bulan = d => { cm = new Date(cm.getFullYear(), cm.getMonth() + d, 1); PAGES.kalender(); };
-const hari = k => { document.querySelectorAll('.cd').forEach(c => c.classList.toggle('on', c.dataset.d === k)); const e = EV.filter(x => x.tgl === k);
-  $('#hr').innerHTML = `<b>${fd(k)}</b>` + (e.map(x => `<div class="row" style="padding:.5rem 0;border-top:1px solid var(--line)"><span><b>${esc(x.aset)}</b> · ${esc(x.keperluan)}<br><span class="mut">${esc(x.pemohon)}</span></span><span>${x.jenis === 'ruangan' ? x.jm + '–' + x.js : 'ambil ' + x.jm}</span></div>`).join('') || '<br><span class="mut">Tidak ada agenda.</span>'); };
+  const getRoute = () => (location.hash || '#/ruangan').replace(/^#/, '').split('?')[0];
 
-/* ---------- tabel pengajuan ---------- */
-function tabel(t, adm) {
-  if (!t.length) return '<div class="empty">Belum ada pengajuan.</div>';
-  return `<div class="wrap"><table class="tbl"><tr><th>Aset</th>${adm ? '<th>Pemohon</th>' : ''}<th>Waktu</th><th>Keperluan</th><th>Status</th>${adm ? '<th>Aksi</th>' : '<th>Catatan</th>'}</tr>${t.map(x => `<tr><td><b>${esc(x.aset)}</b></td>${adm ? `<td>${esc(x.pemohon)}</td>` : ''}<td>${waktu(x)}</td><td>${esc(x.keperluan)}</td>
-  <td>${tag(x.status)}${x.kondisi_kembali ? `<br><span class="mut">Kembali: ${x.kondisi_kembali}</span>` : ''}</td>
-  <td>${adm ? (x.status === 'Menunggu' ? `<button class="sm ok" onclick="putus(${x.id},'Disetujui')">Setujui</button> <button class="sm bad" onclick="putus(${x.id},'Ditolak')">Tolak</button>` : x.status === 'Disetujui' && x.jenis === 'barang' ? `<button class="sm" onclick="kembali(${x.id})">Catat pengembalian</button>` : esc(x.catatan || '')) : esc(x.catatan || '–')}</td></tr>`).join('')}</table></div>`;
-}
-const putus = (id, status) => status === 'Disetujui' ? act(async () => { await api('transaksi/' + id, { m: 'PUT', b: { status } }); toast('Pengajuan disetujui'); PAGES.validasi(); })()
-  : ask('Tolak pengajuan', '<div><label>Catatan penolakan</label><textarea id="ct" rows="3"></textarea></div>', async () => { await api('transaksi/' + id, { m: 'PUT', b: { status, catatan: $('#ct').value } }); toast('Pengajuan ditolak'); PAGES.validasi(); });
-const kembali = id => ask('Catat pengembalian barang', '<div><label>Kondisi barang</label><select id="kd"><option>Baik</option><option>Rusak</option></select></div><div><label>Catatan</label><input id="ct"></div>',
-  async () => { await api('pengembalian/' + id, { m: 'POST', b: { kondisi: $('#kd').value, catatan: $('#ct').value } }); toast('Pengembalian tercatat, status Selesai'); PAGES.validasi(); });
-const simpanAset = act(async id => { await api('aset/' + id, { m: 'PUT', b: { stok: $('#s' + id).value, kondisi: $('#k' + id).value, status: $('#t' + id).value } }); ASET = await api('aset'); toast('Aset disimpan'); });
+  const loadData = async () => {
+    const route = getRoute();
+    if (!state.token && route !== '/masuk') {
+      location.hash = '#/masuk';
+      return;
+    }
+    if (!state.token) return;
+    try {
+      state.aset = await api('aset');
+      if (route === '/ruangan') {
+        const firstRoom = state.aset.find(a => a.jenis === 'ruangan') || state.aset[0];
+        const tgl = document.getElementById('tgl-ruangan')?.value || new Date().toISOString().slice(0, 10);
+        const asetId = document.getElementById('pilih-ruangan')?.value || firstRoom?.id;
+        if (asetId) {
+          state.jadwal = await api(`jadwal?aset=${encodeURIComponent(asetId)}&tgl=${encodeURIComponent(tgl)}`);
+        }
+      } else if (route === '/transaksi') {
+        state.transaksi = await api('transaksi');
+      } else if (route === '/kalender') {
+        const bulan = document.getElementById('pilih-bulan')?.value || new Date().toISOString().slice(0, 7);
+        state.kalender = await api(`kalender?bulan=${encodeURIComponent(bulan)}`);
+      } else if (route === '/laporan' && ['admin', 'pimpinan'].includes(state.user?.role)) {
+        state.laporan = await api('laporan');
+      }
+    } catch (err) {
+      state.error = err.message;
+    }
+  };
 
-/* ---------- form booking / peminjaman ---------- */
-function formPage(j) {
-  const L = ASET.filter(a => a.jenis === j && a.status === 'Tersedia'), r = j === 'ruangan', today = new Date().toISOString().slice(0, 10);
-  $('#pg').innerHTML = head(r ? 'Booking ruangan' : 'Peminjaman barang', r ? 'Pilih ruangan dan tanggal, lihat slot terpakai, lalu ajukan.' : 'Pilih barang, jumlah, dan periode peminjaman.') + `<div class="box"><div class="form">
-  <div><label>${r ? 'Ruangan' : 'Barang'}</label><select id="a">${L.map(a => `<option value="${a.id}">${esc(a.nama)} — ${esc(a.gedung)} (${r ? 'kap. ' + a.kapasitas : 'stok ' + a.stok})</option>`).join('')}</select></div>
-  <div><label>${r ? 'Tanggal penggunaan' : 'Tanggal pinjam'}</label><input id="d" type="date" min="${today}" value="${today}"></div>
-  ${r ? '<div><label>Jam mulai</label><input id="m" type="time" value="10:00"></div><div><label>Jam selesai</label><input id="e" type="time" value="12:00"></div><div><label>Jumlah peserta</label><input id="n" type="number" min="1" value="20"></div>'
-    : '<div><label>Tanggal kembali</label><input id="k" type="date" min="' + today + '" value="' + today + '"></div><div><label>Jam pengambilan</label><input id="m" type="time" value="08:00"></div><div><label>Jumlah unit</label><input id="n" type="number" min="1" value="1"></div>'}
-  <div style="grid-column:1/-1"><label>${r ? 'Nama kegiatan / keperluan' : 'Keperluan'}</label><input id="p" placeholder="Contoh: Seminar, perkuliahan, presentasi"></div></div>
-  ${r ? '<label>Slot terpakai pada tanggal ini</label><div class="slots" id="sl"></div>' : ''}<button id="go">Kirim pengajuan</button></div>`;
-  const sl = act(async () => { if (!r) return; const d = await api(`jadwal?aset=${$('#a').value}&tgl=${$('#d').value}`);
-    $('#sl').innerHTML = d.kuliah.map(x => `<span class="slot">${x.mulai}–${x.selesai} Kuliah: ${esc(x.matkul)}</span>`).concat(d.pengajuan.map(x => `<span class="slot">${x.mulai}–${x.selesai} Pengajuan ${x.status}</span>`)).join('') || '<span class="slot f">Seluruh hari kosong</span>'; });
-  ['a', 'd'].forEach(i => $('#' + i).onchange = sl); sl();
-  $('#go').onclick = act(async () => { await api('transaksi', { m: 'POST', b: { aset: $('#a').value, tgl: $('#d').value, tgl_kembali: r ? null : $('#k').value, jam_mulai: $('#m').value, jam_selesai: r ? $('#e').value : null, jumlah: $('#n').value, keperluan: $('#p').value } });
-    toast('Pengajuan terkirim, menunggu validasi admin'); location.hash = '#/riwayat'; });
-}
-route();
+  const renderAssetCards = (items, allowManage = false) => {
+    if (!items.length) return `<p class="s">Belum ada data aset.</p>`;
+    return `
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:1rem;margin-top:1rem;">
+        ${items.map(a => {
+          const imgSrc = a.gambar ? esc(a.gambar) : fallbackImg(a.jenis, a.nama);
+          return `
+            <div class="box" style="margin:0;overflow:hidden;display:flex;flex-direction:column;gap:.6rem;">
+              <img
+                src="${imgSrc}"
+                alt="${esc(a.nama)}"
+                onerror="this.onerror=null;this.src='${fallbackImg(a.jenis, a.nama)}';"
+                style="width:100%;height:150px;object-fit:cover;border-radius:8px;background:#f1f5f9;"
+              />
+              <div>
+                <strong>${esc(a.nama)}</strong>
+                <div class="s">${esc(a.gedung || '')} • ${esc(a.kategori || a.jenis || '')}</div>
+              </div>
+              <div class="s">
+                ${a.jenis === 'ruangan'
+                  ? `Kapasitas: <b>${esc(a.kapasitas ?? '-')}</b>`
+                  : `Stok: <b>${esc(a.stok ?? 0)}</b>`} • Kondisi: <b>${esc(a.kondisi || 'Baik')}</b> • Status: <b>${esc(a.status || 'Tersedia')}</b>
+              </div>
+              ${allowManage ? `
+                <div style="display:flex;gap:.4rem;margin-top:auto;">
+                  <button type="button" data-edit-aset="${a.id}" style="padding:.35rem .6rem;font-size:.8rem;">Ubah Status/Stok</button>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  };
+
+  const renderNav = () => {
+    const r = getRoute();
+    const link = (href, label) =>
+      `<a href="#${href}" class="${r === href ? 'active' : ''}" style="margin-right:.75rem;">${label}</a>`;
+    return `
+      <header style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.75rem;padding:1rem 1.5rem;border-bottom:1px solid #e2e8f0;background:#fff;">
+        <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
+          <strong style="font-size:1.15rem;">Saintek<span style="color:#2563eb;">Space</span></strong>
+          <nav>
+            ${link('/ruangan', 'Booking Ruangan')}
+            ${link('/aset', 'Katalog & Kelola Aset')}
+            ${link('/transaksi', 'Transaksi')}
+            ${link('/kalender', 'Kalender')}
+            ${['admin', 'pimpinan'].includes(state.user?.role) ? link('/laporan', 'Laporan') : ''}
+          </nav>
+        </div>
+        <div style="display:flex;align-items:center;gap:.6rem;">
+          <span class="s">${esc(state.user?.nama || state.user?.username || '')} (${esc(state.user?.role || '')})</span>
+          <button type="button" id="btn-logout">Keluar</button>
+        </div>
+      </header>
+    `;
+  };
+
+  const renderLogin = () => `
+    <div style="max-width:420px;margin:4rem auto;padding:2rem;background:#fff;border:1px solid #e2e8f0;border-radius:12px;">
+      <h2 style="margin-bottom:.25rem;">Saintek<span style="color:#2563eb;">Space</span></h2>
+      <p class="s" style="margin-bottom:1.25rem;">Silakan masuk ke akun Anda untuk melanjutkan.</p>
+      ${state.error ? `<div style="color:#b91c1c;background:#fef2f2;padding:.6rem .8rem;border-radius:8px;margin-bottom:1rem;">${esc(state.error)}</div>` : ''}
+      <form id="form-login" style="display:grid;gap:.8rem;">
+        <div>
+          <label>Username</label>
+          <input name="username" required autocomplete="username" style="width:100%;padding:.55rem;" />
+        </div>
+        <div>
+          <label>Password</label>
+          <input name="password" type="password" required autocomplete="current-password" style="width:100%;padding:.55rem;" />
+        </div>
+        <button type="submit" style="padding:.65rem;background:#2563eb;color:#fff;border:0;border-radius:8px;cursor:pointer;">Masuk</button>
+      </form>
+    </div>
+  `;
+
+  const renderRuangan = () => {
+    const rooms = state.aset.filter(a => a.jenis === 'ruangan');
+    const selectedId = document.getElementById('pilih-ruangan')?.value || rooms[0]?.id || '';
+    const selectedRoom = rooms.find(r => String(r.id) === String(selectedId)) || rooms[0];
+    const tglVal = document.getElementById('tgl-ruangan')?.value || new Date().toISOString().slice(0, 10);
+
+    return `
+      <main class="pg" style="max-width:960px;margin:1.5rem auto;padding:0 1rem;">
+        <h2>Booking ruangan</h2>
+        <p class="s">Pilih ruangan dan tanggal, lihat slot terpakai, lalu ajukan.</p>
+        ${state.error ? `<div style="color:#b91c1c;background:#fef2f2;padding:.6rem .8rem;border-radius:8px;margin:.75rem 0;">${esc(state.error)}</div>` : ''}
+        ${state.info ? `<div style="color:#166534;background:#f0fdf4;padding:.6rem .8rem;border-radius:8px;margin:.75rem 0;">${esc(state.info)}</div>` : ''}
+        <div class="box" style="display:grid;gap:1rem;">
+          ${selectedRoom ? `
+            <div style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap;">
+              <img
+                src="${selectedRoom.gambar ? esc(selectedRoom.gambar) : fallbackImg('ruangan', selectedRoom.nama)}"
+                alt="${esc(selectedRoom.nama)}"
+                onerror="this.onerror=null;this.src='${fallbackImg('ruangan', selectedRoom.nama)}';"
+                style="width:220px;height:130px;object-fit:cover;border-radius:8px;"
+              />
+              <div>
+                <strong>${esc(selectedRoom.nama)}</strong>
+                <div class="s">${esc(selectedRoom.gedung || '')} • Kapasitas ${esc(selectedRoom.kapasitas || '-')} orang</div>
+              </div>
+            </div>
+          ` : ''}
+          <form id="form-booking" class="form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.9rem;">
+            <div>
+              <label>Ruangan</label>
+              <select id="pilih-ruangan" name="aset" style="width:100%;padding:.5rem;">
+                ${rooms.map(r => `<option value="${r.id}" ${String(r.id) === String(selectedId) ? 'selected' : ''}>${esc(r.nama)} — ${esc(r.gedung || '')}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label>Tanggal penggunaan</label>
+              <input id="tgl-ruangan" name="tgl" type="date" value="${esc(tglVal)}" required style="width:100%;padding:.5rem;" />
+            </div>
+            <div>
+              <label>Jam mulai</label>
+              <input name="jam_mulai" type="time" value="10:00" required style="width:100%;padding:.5rem;" />
+            </div>
+            <div>
+              <label>Jam selesai</label>
+              <input name="jam_selesai" type="time" value="12:00" required style="width:100%;padding:.5rem;" />
+            </div>
+            <div>
+              <label>Jumlah peserta</label>
+              <input name="jumlah" type="number" min="1" value="20" required style="width:100%;padding:.5rem;" />
+            </div>
+            <div style="grid-column:1/-1;">
+              <label>Nama kegiatan / keperluan</label>
+              <input name="keperluan" placeholder="Contoh: Seminar, perkuliahan, presentasi" required style="width:100%;padding:.5rem;" />
+            </div>
+            <div style="grid-column:1/-1;">
+              <div class="s" style="margin-bottom:.4rem;"><strong>Slot terpakai pada tanggal ini:</strong></div>
+              <ul style="margin-left:1.2rem;">
+                ${(state.jadwal.kuliah || []).map(k => `<li>Kuliah ${esc(k.mulai)}–${esc(k.selesai)}: ${esc(k.matkul)}</li>`).join('')}
+                ${(state.jadwal.pengajuan || []).map(p => `<li>Pengajuan ${esc(p.mulai)}–${esc(p.selesai)} (${esc(p.status)})</li>`).join('')}
+                ${!(state.jadwal.kuliah?.length || state.jadwal.pengajuan?.length) ? `<li class="s">Belum ada jadwal/pengajuan tercatat.</li>` : ''}
+              </ul>
+            </div>
+            <div style="grid-column:1/-1;">
+              <button type="submit" style="padding:.6rem 1.2rem;background:#2563eb;color:#fff;border:0;border-radius:8px;cursor:pointer;">Ajukan Booking</button>
+            </div>
+          </form>
+        </div>
+      </main>
+    `;
+  };
+
+  const renderAset = () => {
+    const isAdmin = state.user?.role === 'admin';
+    const gedungList = [...new Map(state.aset.filter(a => a.id_gedung).map(a => [a.id_gedung, a.gedung || `Gedung #${a.id_gedung}`])).entries()];
+    const kategoriList = [...new Map(state.aset.filter(a => a.id_kategori).map(a => [a.id_kategori, `${a.kategori || 'Kategori'} (${a.jenis || ''})`])).entries()];
+
+    return `
+      <main class="pg" style="max-width:1040px;margin:1.5rem auto;padding:0 1rem;">
+        <h2>Katalog & Kelola Aset</h2>
+        <p class="s">Daftar ruangan kelas dan barang/kamera tersedia.</p>
+        ${state.error ? `<div style="color:#b91c1c;background:#fef2f2;padding:.6rem .8rem;border-radius:8px;margin:.75rem 0;">${esc(state.error)}</div>` : ''}
+        ${state.info ? `<div style="color:#166534;background:#f0fdf4;padding:.6rem .8rem;border-radius:8px;margin:.75rem 0;">${esc(state.info)}</div>` : ''}
+
+        ${isAdmin ? `
+          <div class="box" style="margin-bottom:1.25rem;">
+            <h3 style="margin-bottom:.75rem;">Tambah Aset Baru (Petugas)</h3>
+            <form id="form-tambah-aset" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.8rem;">
+              <div>
+                <label>Nama Aset</label>
+                <input name="nama" placeholder="Contoh: Ruang Kelas 3.1 / Kamera DSLR" required style="width:100%;padding:.5rem;" />
+              </div>
+              <div>
+                <label>Gedung (ID)</label>
+                ${gedungList.length
+                  ? `<select name="id_gedung" required style="width:100%;padding:.5rem;">${gedungList.map(([id, nama]) => `<option value="${id}">${esc(nama)}</option>`).join('')}</select>`
+                  : `<input name="id_gedung" type="number" min="1" value="1" required style="width:100%;padding:.5rem;" />`}
+              </div>
+              <div>
+                <label>Kategori (ID)</label>
+                ${kategoriList.length
+                  ? `<select name="id_kategori" required style="width:100%;padding:.5rem;">${kategoriList.map(([id, nama]) => `<option value="${id}">${esc(nama)}</option>`).join('')}</select>`
+                  : `<input name="id_kategori" type="number" min="1" value="1" required style="width:100%;padding:.5rem;" />`}
+              </div>
+              <div>
+                <label>Kapasitas (untuk ruangan)</label>
+                <input name="kapasitas" type="number" min="0" placeholder="Opsional, misal 40" style="width:100%;padding:.5rem;" />
+              </div>
+              <div>
+                <label>Stok (untuk barang/kamera)</label>
+                <input name="stok" type="number" min="0" value="1" required style="width:100%;padding:.5rem;" />
+              </div>
+              <div>
+                <label>Kondisi</label>
+                <select name="kondisi" style="width:100%;padding:.5rem;">
+                  <option value="Baik">Baik</option>
+                  <option value="Perlu Perbaikan">Perlu Perbaikan</option>
+                </select>
+              </div>
+              <div>
+                <label>Status</label>
+                <select name="status" style="width:100%;padding:.5rem;">
+                  <option value="Tersedia">Tersedia</option>
+                  <option value="Tidak Tersedia">Tidak Tersedia</option>
+                </select>
+              </div>
+              <div>
+                <label>Path / URL Gambar</label>
+                <input id="input-gambar-url" name="gambar" placeholder="Contoh: /images/kelas.jpg atau https://..." style="width:100%;padding:.5rem;" />
+              </div>
+              <div>
+                <label>Atau Pilih File Gambar</label>
+                <input id="input-gambar-file" type="file" accept="image/*" style="width:100%;padding:.35rem;" />
+              </div>
+              <div style="grid-column:1/-1;">
+                <button type="submit" style="padding:.6rem 1.2rem;background:#16a34a;color:#fff;border:0;border-radius:8px;cursor:pointer;">+ Simpan Aset</button>
+              </div>
+            </form>
+          </div>
+        ` : ''}
+
+        ${renderAssetCards(state.aset, isAdmin)}
+      </main>
+    `;
+  };
+
+  const renderTransaksi = () => `
+    <main class="pg" style="max-width:1040px;margin:1.5rem auto;padding:0 1rem;">
+      <h2>Daftar Transaksi</h2>
+      ${state.error ? `<div style="color:#b91c1c;background:#fef2f2;padding:.6rem .8rem;border-radius:8px;margin:.75rem 0;">${esc(state.error)}</div>` : ''}
+      <div class="box" style="overflow-x:auto;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th style="text-align:left;padding:.5rem;border-bottom:1px solid #e2e8f0;">Aset</th>
+              <th style="text-align:left;padding:.5rem;border-bottom:1px solid #e2e8f0;">Pemohon</th>
+              <th style="text-align:left;padding:.5rem;border-bottom:1px solid #e2e8f0;">Tanggal</th>
+              <th style="text-align:left;padding:.5rem;border-bottom:1px solid #e2e8f0;">Jam</th>
+              <th style="text-align:left;padding:.5rem;border-bottom:1px solid #e2e8f0;">Keperluan</th>
+              <th style="text-align:left;padding:.5rem;border-bottom:1px solid #e2e8f0;">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(state.transaksi || []).map(t => `
+              <tr>
+                <td style="padding:.5rem;border-bottom:1px solid #f1f5f9;">${esc(t.aset)}</td>
+                <td style="padding:.5rem;border-bottom:1px solid #f1f5f9;">${esc(t.pemohon)}</td>
+                <td style="padding:.5rem;border-bottom:1px solid #f1f5f9;">${esc(t.tgl)}</td>
+                <td style="padding:.5rem;border-bottom:1px solid #f1f5f9;">${esc(t.jm || '')}–${esc(t.js || '')}</td>
+                <td style="padding:.5rem;border-bottom:1px solid #f1f5f9;">${esc(t.keperluan)}</td>
+                <td style="padding:.5rem;border-bottom:1px solid #f1f5f9;">${esc(t.status)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </main>
+  `;
+
+  const renderKalender = () => {
+    const bulanVal = document.getElementById('pilih-bulan')?.value || new Date().toISOString().slice(0, 7);
+    return `
+      <main class="pg" style="max-width:1040px;margin:1.5rem auto;padding:0 1rem;">
+        <h2>Kalender Penggunaan</h2>
+        <div class="box" style="margin-bottom:1rem;">
+          <label>Bulan: <input id="pilih-bulan" type="month" value="${esc(bulanVal)}" /></label>
+        </div>
+        <div class="box">
+          <ul style="margin-left:1.2rem;">
+            ${(state.kalender || []).map(k => `<li><b>${esc(k.tgl)}</b> (${esc(k.jm || '')}–${esc(k.js || '')}) — ${esc(k.aset)} oleh ${esc(k.pemohon)}: ${esc(k.keperluan)}</li>`).join('')}
+            ${!state.kalender?.length ? `<li class="s">Tidak ada jadwal disetujui/selesai pada bulan ini.</li>` : ''}
+          </ul>
+        </div>
+      </main>
+    `;
+  };
+
+  const renderLaporan = () => `
+    <main class="pg" style="max-width:1040px;margin:1.5rem auto;padding:0 1rem;">
+      <h2>Laporan</h2>
+      <pre class="box" style="overflow:auto;">${esc(JSON.stringify(state.laporan || {}, null, 2))}</pre>
+    </main>
+  `;
+
+  const render = () => {
+    const route = getRoute();
+    if (!state.token || route === '/masuk') {
+      root.innerHTML = renderLogin();
+    } else {
+      let body = renderRuangan();
+      if (route === '/aset') body = renderAset();
+      else if (route === '/transaksi') body = renderTransaksi();
+      else if (route === '/kalender') body = renderKalender();
+      else if (route === '/laporan') body = renderLaporan();
+      root.innerHTML = renderNav() + body;
+    }
+    bindEvents();
+  };
+
+  const bindEvents = () => {
+    document.getElementById('btn-logout')?.addEventListener('click', () => {
+      state.token = '';
+      state.user = null;
+      localStorage.removeItem('ss_token');
+      localStorage.removeItem('ss_user');
+      location.hash = '#/masuk';
+      render();
+    });
+
+    document.getElementById('form-login')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      state.error = '';
+      const fd = new FormData(e.target);
+      try {
+        const res = await api('login', {
+          method: 'POST',
+          body: JSON.stringify({ username: fd.get('username'), password: fd.get('password') })
+        });
+        state.token = res.token;
+        state.user = res.user;
+        localStorage.setItem('ss_token', res.token);
+        localStorage.setItem('ss_user', JSON.stringify(res.user));
+        location.hash = '#/ruangan';
+        await loadData();
+        render();
+      } catch (err) {
+        state.error = err.message;
+        render();
+      }
+    });
+
+    const reloadJadwal = async () => {
+      const aset = document.getElementById('pilih-ruangan')?.value;
+      const tgl = document.getElementById('tgl-ruangan')?.value;
+      if (aset && tgl) {
+        state.jadwal = await api(`jadwal?aset=${encodeURIComponent(aset)}&tgl=${encodeURIComponent(tgl)}`);
+        render();
+      }
+    };
+    document.getElementById('pilih-ruangan')?.addEventListener('change', reloadJadwal);
+    document.getElementById('tgl-ruangan')?.addEventListener('change', reloadJadwal);
+
+    document.getElementById('form-booking')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      state.error = '';
+      state.info = '';
+      const fd = Object.fromEntries(new FormData(e.target).entries());
+      try {
+        await api('transaksi', { method: 'POST', body: JSON.stringify(fd) });
+        state.info = 'Pengajuan booking berhasil dikirim.';
+        await loadData();
+        render();
+      } catch (err) {
+        state.error = err.message;
+        render();
+      }
+    });
+
+    document.getElementById('input-gambar-file')?.addEventListener('change', e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const urlInput = document.getElementById('input-gambar-url');
+        if (urlInput) urlInput.value = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('form-tambah-aset')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      state.error = '';
+      state.info = '';
+      const fd = Object.fromEntries(new FormData(e.target).entries());
+      try {
+        await api('aset', {
+          method: 'POST',
+          body: JSON.stringify({
+            nama: fd.nama,
+            id_gedung: +fd.id_gedung,
+            id_kategori: +fd.id_kategori,
+            kapasitas: fd.kapasitas ? +fd.kapasitas : null,
+            stok: fd.stok !== '' ? +fd.stok : 1,
+            kondisi: fd.kondisi,
+            status: fd.status,
+            gambar: (fd.gambar || '').trim() || null
+          })
+        });
+        state.info = 'Aset baru berhasil ditambahkan.';
+        await loadData();
+        render();
+      } catch (err) {
+        state.error = err.message;
+        render();
+      }
+    });
+
+    document.querySelectorAll('[data-edit-aset]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const item = state.aset.find(a => String(a.id) === btn.dataset.editAset);
+        if (!item) return;
+        const stok = prompt('Stok baru:', item.stok ?? 1);
+        if (stok === null) return;
+        const status = prompt('Status (Tersedia / Tidak Tersedia):', item.status || 'Tersedia');
+        if (status === null) return;
+        const kondisi = prompt('Kondisi:', item.kondisi || 'Baik');
+        if (kondisi === null) return;
+        try {
+          await api(`aset/${item.id}`, {
+            method: 'PUT',
+            body: JSON.stringify({ stok: +stok, status, kondisi })
+          });
+          state.info = 'Aset berhasil diperbarui.';
+          await loadData();
+          render();
+        } catch (err) {
+          state.error = err.message;
+          render();
+        }
+      });
+    });
+
+    document.getElementById('pilih-bulan')?.addEventListener('change', async () => {
+      await loadData();
+      render();
+    });
+  };
+
+  window.addEventListener('hashchange', async () => {
+    state.error = '';
+    state.info = '';
+    await loadData();
+    render();
+  });
+
+  (async () => {
+    await loadData();
+    render();
+  })();
+})();
