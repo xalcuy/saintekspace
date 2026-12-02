@@ -77,6 +77,47 @@ exports.handler = async (e) => {
       ));
     }
 
+    if (m === 'POST' && p === 'aset') {
+      only('admin');
+      if (!(b.nama || '').trim() || !b.id_gedung || !b.id_kategori) {
+        throw new AppError('Nama aset, gedung, dan kategori wajib diisi', 400);
+      }
+      try {
+        const [res] = await db().query(
+          `INSERT INTO aset(nama,id_gedung,id_kategori,kapasitas,stok,status,kondisi,gambar) VALUES(?,?,?,?,?,?,?,?)`,
+          [
+            b.nama.trim(),
+            +b.id_gedung,
+            +b.id_kategori,
+            b.kapasitas ?? null,
+            b.stok ?? 1,
+            b.status || 'Tersedia',
+            b.kondisi || 'Baik',
+            b.gambar || null
+          ]
+        );
+        return out({ ok: 1, id: res.insertId }, 201);
+      } catch (err) {
+        // Fallback jika tabel aset di database belum memiliki kolom `gambar`
+        if (err && err.code === 'ER_BAD_FIELD_ERROR') {
+          const [res] = await db().query(
+            `INSERT INTO aset(nama,id_gedung,id_kategori,kapasitas,stok,status,kondisi) VALUES(?,?,?,?,?,?,?)`,
+            [
+              b.nama.trim(),
+              +b.id_gedung,
+              +b.id_kategori,
+              b.kapasitas ?? null,
+              b.stok ?? 1,
+              b.status || 'Tersedia',
+              b.kondisi || 'Baik'
+            ]
+          );
+          return out({ ok: 1, id: res.insertId }, 201);
+        }
+        throw err;
+      }
+    }
+
     if (m === 'PUT' && p === 'aset') {
       only('admin');
       await q(`UPDATE aset SET stok=?,status=?,kondisi=? WHERE id=?`, [b.stok, b.status, b.kondisi, id]);
